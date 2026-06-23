@@ -61,7 +61,18 @@ def get_embodiment_config(robot_file):
     return embodiment_args
 
 
+def _parse_bool(val, default=True):
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, str):
+        return val.strip().lower() in ("1", "true", "yes", "on")
+    return bool(val)
+
+
 def main(usr_args):
+    run_tag = usr_args.get("eval_run_tag") or datetime.now().strftime("%Y%m%d_%H%M%S")
     current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     task_name = usr_args["task_name"]
     task_config = usr_args["task_config"]
@@ -81,6 +92,8 @@ def main(usr_args):
     args['task_name'] = task_name
     args["task_config"] = task_config
     args["ckpt_setting"] = ckpt_setting
+    args["expert_check"] = _parse_bool(usr_args.get("expert_check"), True)
+    args["max_expert_seed_tries"] = int(usr_args.get("max_expert_seed_tries", 200))
 
     embodiment_type = args.get("embodiment")
     embodiment_config_path = os.path.join(CONFIGS_PATH, "_embodiment_config.yml")
@@ -121,7 +134,7 @@ def main(usr_args):
     else:
         embodiment_name = str(embodiment_type[0]) + "+" + str(embodiment_type[1])
 
-    save_dir = Path(f"eval_result/{task_name}/{policy_name}/{task_config}/{ckpt_setting}/{current_time}")
+    save_dir = Path(f"eval_result/{task_name}/{policy_name}/{task_config}/{ckpt_setting}/{run_tag}")
     save_dir.mkdir(parents=True, exist_ok=True)
 
     if args["eval_video_log"]:
@@ -150,19 +163,27 @@ def main(usr_args):
     print("\033[94mEmbodiment Config:\033[0m " + embodiment_name)
     print("\n==================================")
 
-    TASK_ENV = class_decorator(args["task_name"])
+    if os.environ.get("ROBOTWIN_LOAD_MODEL_FIRST", "0") in ("1", "true", "True"):
+        model = get_model(usr_args)
+        TASK_ENV = class_decorator(args["task_name"])
+    else:
+        TASK_ENV = class_decorator(args["task_name"])
+        model = get_model(usr_args)
     args["policy_name"] = policy_name
     usr_args["left_arm_dim"] = len(args["left_embodiment_config"]["arm_joints_name"][0])
     usr_args["right_arm_dim"] = len(args["right_embodiment_config"]["arm_joints_name"][1])
 
     seed = usr_args["seed"]
 
-    st_seed = 100000 * (1 + seed)
+    if usr_args.get("st_seed_start") is not None:
+        st_seed = int(usr_args["st_seed_start"])
+    else:
+        st_seed = 100000 * (1 + seed)
     suc_nums = []
-    test_num = 100
+    test_num = int(usr_args.get("test_num", 100))
     topk = 1
 
-    model = get_model(usr_args)
+    init_st_seed = st_seed
     st_seed, suc_num = eval_policy(task_name,
                                    TASK_ENV,
                                    args,
@@ -179,7 +200,11 @@ def main(usr_args):
     with open(file_path, "w") as file:
         file.write(f"Timestamp: {current_time}\n\n")
         file.write(f"Instruction Type: {instruction_type}\n\n")
-        # file.write(str(task_reward) + '\n')
+        file.write(f"eval_run_tag: {run_tag}\n")
+        file.write(f"st_seed_start: {init_st_seed}\n")
+        file.write(f"episodes: {test_num}\n")
+        file.write(f"success_count: {suc_num}\n")
+        file.write(f"success_rate: {suc_num / test_num if test_num else 0.0}\n")
         file.write("\n".join(map(str, np.array(suc_nums) / test_num)))
 
     print(f"Data has been saved to {file_path}")
@@ -197,7 +222,10 @@ def eval_policy(task_name,
     print(f"\033[34mTask Name: {args['task_name']}\033[0m")
     print(f"\033[34mPolicy Name: {args['policy_name']}\033[0m")
 
-    expert_check = True
+    expert_check = _parse_bool(args.get("expert_check"), True)
+    max_expert_seed_tries = int(args.get("max_expert_seed_tries", 200))
+    expert_fail_streak = 0
+    expert_err_logged = 0
     TASK_ENV.suc = 0
     TASK_ENV.test_num = 0
 
@@ -218,38 +246,72 @@ def eval_policy(task_name,
     while succ_seed < test_num:
         render_freq = args["render_freq"]
         args["render_freq"] = 0
+        episode_info = None
+        seed_ok = False
 
         if expert_check:
             try:
                 TASK_ENV.setup_demo(now_ep_num=now_id, seed=now_seed, is_test=True, **args)
                 episode_info = TASK_ENV.play_once()
                 TASK_ENV.close_env()
-            except UnStableError as e:
-                # print(" -------------")
-                # print("Error: ", e)
-                # print(" -------------")
+                seed_ok = bool(TASK_ENV.plan_success and TASK_ENV.check_success())
+            except UnStableError:
                 TASK_ENV.close_env()
                 now_seed += 1
                 args["render_freq"] = render_freq
                 continue
             except Exception as e:
-                # stack_trace = traceback.format_exc()
-                # print(" -------------")
-                # print("Error: ", e)
-                # print(" -------------")
+                TASK_ENV.close_env()
+                now_seed += 1
+                expert_fail_streak += 1
+                args["render_freq"] = render_freq
+                if expert_fail_streak >= max_expert_seed_tries:
+                    raise RuntimeError(
+                        f"expert_check 连续失败 {expert_fail_streak} 次（seed 从 {st_seed} 起），"
+                        f"请检查 assets/渲染/curobo，或 deploy 里设 expert_check: false"
+                    ) from e
+                if expert_err_logged < 3:
+                    print(f"error occurs ! ({type(e).__name__}: {e})")
+                    expert_err_logged += 1
+                else:
+                    print("error occurs !")
+                continue
+        else:
+            try:
+                TASK_ENV.setup_demo(now_ep_num=now_id, seed=now_seed, is_test=True, **args)
+                episode_info = TASK_ENV.build_instruction_info()
+                TASK_ENV.close_env()
+                seed_ok = True
+            except UnStableError:
                 TASK_ENV.close_env()
                 now_seed += 1
                 args["render_freq"] = render_freq
-                print("error occurs !")
+                continue
+            except Exception as e:
+                TASK_ENV.close_env()
+                now_seed += 1
+                expert_fail_streak += 1
+                args["render_freq"] = render_freq
+                if expert_fail_streak >= max_expert_seed_tries:
+                    raise RuntimeError(
+                        f"场景初始化连续失败 {expert_fail_streak} 次（seed 从 {st_seed} 起），"
+                        f"请检查 assets/渲染/curobo"
+                    ) from e
+                if expert_err_logged < 3:
+                    print(f"error occurs ! ({type(e).__name__}: {e})")
+                    expert_err_logged += 1
+                else:
+                    print("error occurs !")
                 continue
 
-        if (not expert_check) or (TASK_ENV.plan_success and TASK_ENV.check_success()):
-            succ_seed += 1
-            suc_test_seed_list.append(now_seed)
-        else:
+        if not seed_ok:
             now_seed += 1
             args["render_freq"] = render_freq
             continue
+
+        succ_seed += 1
+        expert_fail_streak = 0
+        suc_test_seed_list.append(now_seed)
 
         args["render_freq"] = render_freq
 
@@ -276,13 +338,11 @@ def eval_policy(task_name,
                     "10",
                     "-i",
                     "-",
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-vcodec",
-                    "libx264",
-                    "-crf",
-                    "23",
-                    f"{TASK_ENV.eval_video_path}/episode{TASK_ENV.test_num}.mp4",
+                    "-vf",
+                    "fps=10,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer",
+                    "-loop",
+                    "0",
+                    f"{TASK_ENV.eval_video_path}/episode{TASK_ENV.test_num}.gif",
                 ],
                 stdin=subprocess.PIPE,
             )
@@ -354,8 +414,10 @@ def parse_args_and_config():
 
 
 if __name__ == "__main__":
-    from test_render import Sapien_TEST
-    Sapien_TEST()
+    if os.environ.get("ROBOTWIN_SKIP_RENDER_TEST", "0") not in ("1", "true", "True"):
+        from test_render import Sapien_TEST
+
+        Sapien_TEST()
 
     usr_args = parse_args_and_config()
 

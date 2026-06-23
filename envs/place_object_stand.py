@@ -101,6 +101,15 @@ class place_object_stand(Base_Task):
         self.add_prohibit_area(self.displaystand, padding=0.05)
         self.add_prohibit_area(self.object, padding=0.1)
 
+    def build_instruction_info(self):
+        arm_tag = ArmTag("right" if self.object.get_pose().p[0] > 0 else "left")
+        self.info["info"] = {
+            "{A}": f"{self.selected_modelname}/base{self.selected_model_id}",
+            "{B}": f"074_displaystand/base{self.displaystand_id}",
+            "{a}": str(arm_tag),
+        }
+        return self.info
+
     def play_once(self):
         # Determine which arm to use based on object's x position
         arm_tag = ArmTag("right" if self.object.get_pose().p[0] > 0 else "left")

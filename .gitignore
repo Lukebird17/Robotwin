@@ -22,6 +22,8 @@ assets/*
 policy/weights/*
 
 envs/curobo/*
+.venv/
+uv.lock
 
 .vscode
 /config.json

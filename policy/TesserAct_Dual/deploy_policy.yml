@@ -1,0 +1,23 @@
+# TesserAct dual-base closed-loop sim eval
+task_name: null
+policy_name: TesserAct_Dual
+task_config: demo_clean
+ckpt_setting: dual_base_step30000
+seed: 0
+instruction_type: unseen
+test_num: 20
+expert_check: false
+max_expert_seed_tries: 200
+
+# dual-base ckpt (LHL-ActionImages-Dex train_dual_base_gs.sh)
+ckpt_path: /mnt/data/hongxin/haoyu/LHL-ActionImages-Dex/outputs/robotwin2-dual-base/h128_w128_f48_v2_bi_base/checkpoint-30000/step30000.ckpt
+model_id: Wan-AI/Wan2.2-TI2V-5B
+height: 128
+width: 128
+num_frames: 48
+num_inference_steps: 30
+cfg_scale: 1.0
+exec_horizon: 24
+packed_views:
+  - front_camera
+  - head_camera

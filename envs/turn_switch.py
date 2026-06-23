@@ -24,6 +24,13 @@ class turn_switch(Base_Task):
         )
         self.prohibited_area.append([-0.4, -0.2, 0.4, 0.2])
 
+    def build_instruction_info(self):
+        switch_pose = self.switch.get_pose()
+        face_dir = -switch_pose.to_transformation_matrix()[:3, 0]
+        arm_tag = ArmTag("right" if face_dir[0] > 0 else "left")
+        self.info["info"] = {"{A}": f"056_switch/base{self.model_id}", "{a}": str(arm_tag)}
+        return self.info
+
     def play_once(self):
         switch_pose = self.switch.get_pose()
         face_dir = -switch_pose.to_transformation_matrix()[:3, 0]

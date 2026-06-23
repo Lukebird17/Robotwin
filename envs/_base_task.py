@@ -158,6 +158,10 @@ class Base_Task(gym.Env):
 
         self.stage_success_tag = False
 
+    def build_instruction_info(self):
+        """Populate self.info['info'] for eval instructions without running expert demo."""
+        return self.info
+
     def check_stable(self):
         actors_list, actors_pose_list = [], []
         for actor in self.scene.get_all_actors():

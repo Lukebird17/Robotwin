@@ -42,6 +42,14 @@ class move_playingcard_away(Base_Task):
 
         self.target_pose = self.playingcards.get_pose() # TODO
 
+    def build_instruction_info(self):
+        arm_tag = ArmTag("right" if self.playingcards.get_pose().p[0] > 0 else "left")
+        self.info["info"] = {
+            "{A}": f"081_playingcards/base{self.playingcards_id}",
+            "{a}": str(arm_tag),
+        }
+        return self.info
+
     def play_once(self):
         # Determine which arm to use based on playing cards position
         arm_tag = ArmTag("right" if self.playingcards.get_pose().p[0] > 0 else "left")
