@@ -2,9 +2,9 @@
 # Closed-loop sim eval for TesserAct dual-base (needs GPU + Vulkan via gs-srun).
 #
 # Usage (from RoboTwin/):
-#   bash policy/TesserAct_Dual/eval.sh move_playingcard_away demo_clean dual_base_step30000 0 0
-#   bash policy/TesserAct_Dual/eval.sh place_object_stand demo_clean dual_base_step30000 0 0
-#   bash policy/TesserAct_Dual/eval.sh turn_switch demo_clean dual_base_step30000 0 0
+#   bash policy/TesserAct_Dual/eval.sh move_playingcard_away demo_clean dual_base_step32000 0 0
+#   bash policy/TesserAct_Dual/eval.sh place_object_stand demo_clean dual_base_step32000 0 0
+#   bash policy/TesserAct_Dual/eval.sh turn_switch demo_clean dual_base_step32000 0 0
 #
 # 已在 GPU Slurm 作业内时勿嵌套 gs-srun；可显式 ROBOTWIN_SKIP_GS_SRUN=1。
 set -eo pipefail
@@ -12,7 +12,7 @@ set -eo pipefail
 policy_name=TesserAct_Dual
 task_name="${1:?task_name}"
 task_config="${2:-demo_clean}"
-ckpt_setting="${3:-dual_base_step30000}"
+ckpt_setting="${3:-dual_base_step32000}"
 seed="${4:-0}"
 gpu_id="${5:-0}"
 test_num="${TEST_NUM:-20}"
@@ -44,6 +44,9 @@ _run_sim_eval() {
   fi
   if [[ -n "${EVAL_RUN_TAG:-}" ]]; then
     extra_overrides+=(--eval_run_tag "${EVAL_RUN_TAG}")
+  fi
+  if [[ -n "${CKPT_PATH:-}" ]]; then
+    extra_overrides+=(--ckpt_path "${CKPT_PATH}")
   fi
   PYTHONWARNINGS=ignore::UserWarning \
   "${HL_PYTHON}" script/run_dual_sim_eval.py \
@@ -77,6 +80,8 @@ export CUDA_VISIBLE_DEVICES='${gpu_id}'
 export TEST_NUM='${test_num}'
 export ST_SEED_START='${ST_SEED_START:-}'
 export EVAL_RUN_TAG='${EVAL_RUN_TAG:-}'
+export EVAL_CKPT_LABEL='${EVAL_CKPT_LABEL:-}'
+export CKPT_PATH='${CKPT_PATH:-}'
 export MVVA_INFER_OFFLOAD='${MVVA_INFER_OFFLOAD}'
 export ROBOTWIN_SKIP_RENDER_TEST='${ROBOTWIN_SKIP_RENDER_TEST}'
 export ROBOTWIN_LOAD_MODEL_FIRST='${ROBOTWIN_LOAD_MODEL_FIRST}'

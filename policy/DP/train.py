@@ -44,21 +44,28 @@ OmegaConf.register_new_resolver("eval", eval, replace=True)
 def main(cfg: OmegaConf):
     # resolve immediately so all the ${now:} resolvers
     # will use the same time.
+    #
+    # Dual-aligned override: when DP_IMG_SIZE>0 (default 384, matches
+    # process_data.py / deploy_policy.py), every rgb camera is a square
+    # DP_IMG_SIZE image. Otherwise fall back to the head_camera_type native
+    # resolution (original single-head-cam behaviour).
     head_camera_type = cfg.head_camera_type
     head_camera_cfg = get_camera_config(head_camera_type)
-    cfg.task.image_shape = [3, head_camera_cfg["h"], head_camera_cfg["w"]]
-    cfg.task.shape_meta.obs.head_cam.shape = [
-        3,
-        head_camera_cfg["h"],
-        head_camera_cfg["w"],
-    ]
+    _dp_img_size = int(os.environ.get("DP_IMG_SIZE", "384"))
+    if _dp_img_size and _dp_img_size > 0:
+        cam_h = cam_w = _dp_img_size
+    else:
+        cam_h, cam_w = head_camera_cfg["h"], head_camera_cfg["w"]
+
+    def _apply_shapes(c):
+        c.task.image_shape = [3, cam_h, cam_w]
+        for key, attr in c.task.shape_meta.obs.items():
+            if attr.get("type", "low_dim") == "rgb":
+                attr.shape = [3, cam_h, cam_w]
+
+    _apply_shapes(cfg)
     OmegaConf.resolve(cfg)
-    cfg.task.image_shape = [3, head_camera_cfg["h"], head_camera_cfg["w"]]
-    cfg.task.shape_meta.obs.head_cam.shape = [
-        3,
-        head_camera_cfg["h"],
-        head_camera_cfg["w"],
-    ]
+    _apply_shapes(cfg)
 
     cls = hydra.utils.get_class(cfg._target_)
     workspace: BaseWorkspace = cls(cfg)

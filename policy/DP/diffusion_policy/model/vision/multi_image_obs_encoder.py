@@ -158,7 +158,9 @@ class MultiImageObsEncoder(ModuleAttrMixin):
                     batch_size = img.shape[0]
                 else:
                     assert batch_size == img.shape[0]
-                assert img.shape[1:] == self.key_shape_map[key]
+                assert tuple(img.shape[1:]) == tuple(self.key_shape_map[key]), (
+                    f"[obs_encoder] key={key} got img.shape[1:]={tuple(img.shape[1:])} "
+                    f"expected={tuple(self.key_shape_map[key])}")
                 img = self.key_transform_map[key](img)
                 feature = self.key_model_map[key](img)
                 features.append(feature)

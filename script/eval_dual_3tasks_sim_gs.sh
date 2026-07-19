@@ -38,10 +38,12 @@ cd '${REPO_ROOT}'
 export ROBOTWIN_SKIP_GS_SRUN=1
 export TEST_NUM='${TEST_NUM}'
 export MVVA_INFER_OFFLOAD='${MVVA_INFER_OFFLOAD:-0}'
+export CKPT_PATH='${CKPT_PATH:-}'
+export CKPT_SETTING='${CKPT_SETTING:-}'
 export ROBOTWIN_SKIP_RENDER_TEST='${ROBOTWIN_SKIP_RENDER_TEST:-1}'
 export ROBOTWIN_LOAD_MODEL_FIRST='${ROBOTWIN_LOAD_MODEL_FIRST:-0}'
 bash script/setup_dual_sim_deps.sh
-bash policy/TesserAct_Dual/eval.sh '${task}' demo_clean dual_base_step30000 0 0
+bash policy/TesserAct_Dual/eval.sh '${task}' demo_clean dual_base_step32000 0 0
 " 2>&1 | tee "${log}"
   else
     echo "[eval-dual-3tasks-gs] already in GPU job — skip gs-srun"
@@ -51,7 +53,7 @@ bash policy/TesserAct_Dual/eval.sh '${task}' demo_clean dual_base_step30000 0 0
       robotwin_sim_eval_env
       export TEST_NUM="${TEST_NUM}"
       bash script/setup_dual_sim_deps.sh
-      bash policy/TesserAct_Dual/eval.sh "${task}" demo_clean dual_base_step30000 0 0
+      bash policy/TesserAct_Dual/eval.sh "${task}" demo_clean dual_base_step32000 0 0
     ) 2>&1 | tee "${log}"
   fi
 }

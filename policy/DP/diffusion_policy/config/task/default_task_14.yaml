@@ -1,21 +1,18 @@
 name: task_config
 
-image_shape: &image_shape [3, -1, -1]
+image_shape: &image_shape [3, 384, 384]
 shape_meta: &shape_meta
   # acceptable types: rgb, low_dim
   obs:
     head_cam:
       shape: *image_shape
       type: rgb
-    # front_cam:
-    #   shape: *image_shape
-    #   type: rgb
-    # left_cam:
-    #   shape: *image_shape
-    #   type: rgb
-    # right_cam:
-    #   shape: *image_shape
-    #   type: rgb
+    left_cam:
+      shape: *image_shape
+      type: rgb
+    right_cam:
+      shape: *image_shape
+      type: rgb
     agent_pos:
       shape: [14]
       type: low_dim

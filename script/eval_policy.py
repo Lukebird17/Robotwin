@@ -20,6 +20,12 @@ import argparse
 import pdb
 
 from generate_episode_instructions import *
+from eval_result_layout import infer_ckpt_label, resolve_eval_dirs, worker_result_path
+from eval_video_io import (
+    eval_episode_video_path,
+    finalize_episode_video,
+    spawn_eval_video_writer,
+)
 
 current_file_path = os.path.abspath(__file__)
 parent_directory = os.path.dirname(current_file_path)
@@ -134,15 +140,25 @@ def main(usr_args):
     else:
         embodiment_name = str(embodiment_type[0]) + "+" + str(embodiment_type[1])
 
-    save_dir = Path(f"eval_result/{task_name}/{policy_name}/{task_config}/{ckpt_setting}/{run_tag}")
-    save_dir.mkdir(parents=True, exist_ok=True)
+    ckpt_label = infer_ckpt_label(
+        ckpt_path=usr_args.get("ckpt_path"),
+        checkpoint_num=usr_args.get("checkpoint_num"),
+        ckpt_setting=ckpt_setting,
+    )
+
+    batch_root, task_video_dir, meta_dir = resolve_eval_dirs(
+        task_name,
+        policy_name=policy_name,
+        ckpt_label=ckpt_label,
+    )
+    save_dir = meta_dir
 
     if args["eval_video_log"]:
-        video_save_dir = save_dir
+        video_save_dir = task_video_dir
         camera_config = get_camera_config(args["camera"]["head_camera_type"])
         video_size = str(camera_config["w"]) + "x" + str(camera_config["h"])
-        video_save_dir.mkdir(parents=True, exist_ok=True)
-        args["eval_video_save_dir"] = video_save_dir
+        args["eval_video_save_dir"] = str(video_save_dir)
+        print(f"[eval] videos -> {video_save_dir}  run={batch_root}")
 
     # output camera config
     print("============= Config =============\n")
@@ -163,15 +179,16 @@ def main(usr_args):
     print("\033[94mEmbodiment Config:\033[0m " + embodiment_name)
     print("\n==================================")
 
+    args["policy_name"] = policy_name
+    usr_args["left_arm_dim"] = len(args["left_embodiment_config"]["arm_joints_name"][0])
+    usr_args["right_arm_dim"] = len(args["right_embodiment_config"]["arm_joints_name"][1])
+
     if os.environ.get("ROBOTWIN_LOAD_MODEL_FIRST", "0") in ("1", "true", "True"):
         model = get_model(usr_args)
         TASK_ENV = class_decorator(args["task_name"])
     else:
         TASK_ENV = class_decorator(args["task_name"])
         model = get_model(usr_args)
-    args["policy_name"] = policy_name
-    usr_args["left_arm_dim"] = len(args["left_embodiment_config"]["arm_joints_name"][0])
-    usr_args["right_arm_dim"] = len(args["right_embodiment_config"]["arm_joints_name"][1])
 
     seed = usr_args["seed"]
 
@@ -196,11 +213,14 @@ def main(usr_args):
 
     topk_success_rate = sorted(suc_nums, reverse=True)[:topk]
 
-    file_path = os.path.join(save_dir, f"_result.txt")
+    file_path = worker_result_path(save_dir, run_tag)
     with open(file_path, "w") as file:
         file.write(f"Timestamp: {current_time}\n\n")
         file.write(f"Instruction Type: {instruction_type}\n\n")
         file.write(f"eval_run_tag: {run_tag}\n")
+        file.write(f"task_name: {task_name}\n")
+        file.write(f"policy_name: {policy_name}\n")
+        file.write(f"ckpt_label: {ckpt_label}\n")
         file.write(f"st_seed_start: {init_st_seed}\n")
         file.write(f"episodes: {test_num}\n")
         file.write(f"success_count: {suc_num}\n")
@@ -321,31 +341,10 @@ def eval_policy(task_name,
         instruction = np.random.choice(results[0][instruction_type])
         TASK_ENV.set_instruction(instruction=instruction)  # set language instruction
 
+        video_out_path = None
         if TASK_ENV.eval_video_path is not None:
-            ffmpeg = subprocess.Popen(
-                [
-                    "ffmpeg",
-                    "-y",
-                    "-loglevel",
-                    "error",
-                    "-f",
-                    "rawvideo",
-                    "-pixel_format",
-                    "rgb24",
-                    "-video_size",
-                    video_size,
-                    "-framerate",
-                    "10",
-                    "-i",
-                    "-",
-                    "-vf",
-                    "fps=10,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer",
-                    "-loop",
-                    "0",
-                    f"{TASK_ENV.eval_video_path}/episode{TASK_ENV.test_num}.gif",
-                ],
-                stdin=subprocess.PIPE,
-            )
+            video_out_path = eval_episode_video_path(TASK_ENV.eval_video_path, seed=now_seed)
+            ffmpeg = spawn_eval_video_writer(video_out_path, video_size)
             TASK_ENV._set_eval_video_ffmpeg(ffmpeg)
 
         succ = False
@@ -359,6 +358,9 @@ def eval_policy(task_name,
         # task_total_reward += TASK_ENV.episode_score
         if TASK_ENV.eval_video_path is not None:
             TASK_ENV._del_eval_video_ffmpeg()
+            if video_out_path is not None:
+                final = finalize_episode_video(video_out_path, seed=now_seed, success=succ)
+                print(f"[eval] saved {final}")
 
         if succ:
             TASK_ENV.suc += 1

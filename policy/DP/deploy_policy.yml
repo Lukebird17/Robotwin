@@ -7,5 +7,7 @@ seed: null
 instruction_type: unseen
 
 expert_data_num: null
-checkpoint_num: 600
+checkpoint_num: step10000
 head_camera_type: D435
+# Set true (or export DP_MULTI_TASK=1) to load the shared multi3t checkpoint for all tasks.
+dp_multi_task: true

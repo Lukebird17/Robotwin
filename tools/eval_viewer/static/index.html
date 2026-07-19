@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RoboTwin Eval Viewer</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --surface: #1a1d27;
+      --surface2: #242836;
+      --border: #333848;
+      --text: #e8eaf0;
+      --muted: #9aa3b5;
+      --accent: #5b8def;
+      --success: #3ecf8e;
+      --danger: #f07178;
+      --warn: #e6b450;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      padding: 20px 24px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    h1 { margin: 0 0 4px; font-size: 22px; font-weight: 600; }
+    .sub { color: var(--muted); font-size: 13px; }
+    main { padding: 20px 24px 40px; max-width: 1400px; margin: 0 auto; }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      margin-top: 14px;
+    }
+    .seg {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .seg button {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      padding: 8px 16px;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    .seg button.active {
+      background: var(--accent);
+      color: #fff;
+    }
+    label { font-size: 13px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+    select {
+      background: var(--surface2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+      min-width: 200px;
+      font-size: 14px;
+    }
+    section {
+      margin-top: 24px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+    }
+    h2 { margin: 0 0 14px; font-size: 17px; }
+    .heatmap-wrap { overflow-x: auto; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+      text-align: center;
+      white-space: nowrap;
+    }
+    th:first-child, td:first-child { text-align: left; }
+    th { background: var(--surface2); color: var(--muted); font-weight: 600; }
+    .cell {
+      border-radius: 4px;
+      padding: 2px 6px;
+      display: inline-block;
+      min-width: 52px;
+    }
+    .c0 { background: #3a2024; color: #f5a8ad; }
+    .c1 { background: #3a3020; color: #e6c878; }
+    .c2 { background: #203528; color: #7ddea0; }
+    .c3 { background: #1a3d2a; color: #3ecf8e; }
+    .na { color: var(--muted); }
+    .flag {
+      font-size: 11px;
+      color: var(--warn);
+      margin-left: 4px;
+    }
+    .chart {
+      display: grid;
+      gap: 10px;
+      margin-top: 16px;
+    }
+    .chart-row {
+      display: grid;
+      grid-template-columns: 140px 1fr 56px;
+      gap: 10px;
+      align-items: center;
+      font-size: 13px;
+    }
+    .bar-track {
+      height: 22px;
+      background: var(--surface2);
+      border-radius: 4px;
+      overflow: hidden;
+      display: flex;
+    }
+    .bar-seg { height: 100%; }
+    .bar-seg.playingcard { background: #5b8def; }
+    .bar-seg.place { background: #a78bfa; }
+    .bar-seg.turn { background: #3ecf8e; }
+    .detail-grid {
+      display: grid;
+      grid-template-columns: 1fr 360px;
+      gap: 18px;
+      margin-top: 8px;
+    }
+    @media (max-width: 1000px) {
+      .detail-grid { grid-template-columns: 1fr; }
+    }
+    .episodes {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: 10px;
+      max-height: 520px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+    .ep-card {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      cursor: pointer;
+      background: var(--surface2);
+      transition: border-color 0.15s;
+    }
+    .ep-card:hover, .ep-card.active { border-color: var(--accent); }
+    .ep-card .seed { font-weight: 600; font-size: 14px; }
+    .ep-card .outcome {
+      font-size: 12px;
+      margin-top: 4px;
+    }
+    .ep-card .outcome.succ { color: var(--success); }
+    .ep-card .outcome.fail { color: var(--danger); }
+    .player {
+      background: #000;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    video { width: 100%; display: block; background: #000; min-height: 240px; }
+    .player-meta {
+      padding: 12px;
+      font-size: 13px;
+      color: var(--muted);
+      border-top: 1px solid var(--border);
+      background: var(--surface2);
+    }
+    .stats {
+      display: flex;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .stat {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 14px;
+      min-width: 120px;
+    }
+    .stat .val { font-size: 22px; font-weight: 700; }
+    .stat .lbl { font-size: 12px; color: var(--muted); }
+    .error { color: var(--danger); padding: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>RoboTwin Eval Viewer</h1>
+    <div class="sub">DP / Dual 评测对比 · 全 checkpoint 一览 · rollout 视频回放</div>
+    <div class="toolbar">
+      <div class="seg" id="policySeg">
+        <button data-policy="DP" class="active">DP</button>
+        <button data-policy="Dual">Dual</button>
+      </div>
+      <label>
+        Checkpoint（查看样本）
+        <select id="ckptSelect"></select>
+      </label>
+      <label>
+        Task
+        <select id="taskSelect"></select>
+      </label>
+      <label>
+        Episode
+        <select id="episodeSelect"></select>
+      </label>
+    </div>
+  </header>
+
+  <main>
+    <div id="error" class="error" style="display:none"></div>
+
+    <section>
+      <h2>全部 Checkpoint 对比</h2>
+      <div class="heatmap-wrap">
+        <table id="heatmapTable">
+          <thead></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="chart" id="avgChart"></div>
+    </section>
+
+    <section>
+      <h2>样本回放</h2>
+      <div class="stats" id="detailStats"></div>
+      <div class="detail-grid">
+        <div class="episodes" id="episodeGrid"></div>
+        <div>
+          <div class="player">
+            <video id="player" controls playsinline></video>
+            <div class="player-meta" id="playerMeta">选择 episode 播放 rollout 视频</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const TASK_ORDER = [
+      "move_playingcard_away",
+      "place_object_stand",
+      "turn_switch",
+    ];
+    const TASK_SHORT = {
+      move_playingcard_away: "Playingcard",
+      place_object_stand: "Place Stand",
+      turn_switch: "Turn Switch",
+    };
+
+    let state = {
+      policy: "DP",
+      checkpoints: [],
+      taskLabels: {},
+      selectedCkpt: "",
+      selectedTask: "",
+      episodes: [],
+      selectedEpisode: null,
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function rateClass(rate) {
+      if (rate == null || isNaN(rate)) return "na";
+      const p = Math.round(rate * 100);
+      if (p === 0) return "c0";
+      if (p < 40) return "c1";
+      if (p < 70) return "c2";
+      return "c3";
+    }
+
+    function fmtRate(rate) {
+      if (rate == null || isNaN(rate)) return "—";
+      return `${Math.round(rate * 100)}%`;
+    }
+
+    function showError(msg) {
+      const el = $("error");
+      if (!msg) { el.style.display = "none"; return; }
+      el.textContent = msg;
+      el.style.display = "block";
+    }
+
+    async function fetchJSON(url) {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`${res.status} ${url}`);
+      return res.json();
+    }
+
+    async function loadCheckpoints() {
+      showError("");
+      const data = await fetchJSON(`/api/checkpoints?policy=${state.policy}`);
+      state.checkpoints = data.checkpoints || [];
+      state.taskLabels = data.task_labels || {};
+      renderOverview();
+      populateCkptSelect();
+      if (!state.selectedCkpt && state.checkpoints.length) {
+        state.selectedCkpt = state.checkpoints[state.checkpoints.length - 1].label;
+      }
+      if (!state.checkpoints.find(c => c.label === state.selectedCkpt)) {
+        state.selectedCkpt = state.checkpoints.length ? state.checkpoints[state.checkpoints.length - 1].label : "";
+      }
+      $("ckptSelect").value = state.selectedCkpt;
+      await onCkptChange();
+    }
+
+    function renderOverview() {
+      const thead = $("heatmapTable").querySelector("thead");
+      const tbody = $("heatmapTable").querySelector("tbody");
+      thead.innerHTML = "";
+      tbody.innerHTML = "";
+
+      const header = document.createElement("tr");
+      header.innerHTML = "<th>Task</th>" + state.checkpoints.map(c => {
+        const flags = (c.flags || []).map(f => `<span class="flag">${f}</span>`).join("");
+        return `<th>${c.label}${flags}</th>`;
+      }).join("") + "<th>Avg</th>";
+      thead.appendChild(header);
+
+      for (const task of TASK_ORDER) {
+        const tr = document.createElement("tr");
+        const label = state.taskLabels[task] || TASK_SHORT[task] || task;
+        let sum = 0, n = 0;
+        let cells = state.checkpoints.map(c => {
+          const t = (c.tasks || {})[task];
+          if (!t || !t.episodes) return '<td class="na">—</td>';
+          sum += t.success_rate;
+          n += 1;
+          const cls = rateClass(t.success_rate);
+          const partial = t.complete === false ? "*" : "";
+          return `<td><span class="cell ${cls}">${t.success_count}/${t.episodes}${partial}</span><br><span class="na">${fmtRate(t.success_rate)}</span></td>`;
+        }).join("");
+        const rowAvg = n ? sum / n : null;
+        tr.innerHTML = `<td>${label}</td>${cells}<td><strong>${fmtRate(rowAvg)}</strong></td>`;
+        tbody.appendChild(tr);
+      }
+
+      const avgTr = document.createElement("tr");
+      let avgCells = state.checkpoints.map(c => {
+        return `<td><strong>${fmtRate(c.avg_success_rate)}</strong></td>`;
+      }).join("");
+      avgTr.innerHTML = `<td><strong>Checkpoint Avg</strong></td>${avgCells}<td></td>`;
+      tbody.appendChild(avgTr);
+
+      const chart = $("avgChart");
+      chart.innerHTML = "";
+      for (const c of state.checkpoints) {
+        const row = document.createElement("div");
+        row.className = "chart-row";
+        const flags = (c.flags || []).join(", ");
+        const segs = TASK_ORDER.map(task => {
+          const t = (c.tasks || {})[task];
+          const pct = t && t.episodes ? (t.success_rate * 100 / 3) : 0;
+          const key = task.includes("playingcard") ? "playingcard" : task.includes("place") ? "place" : "turn";
+          return `<div class="bar-seg ${key}" style="width:${pct}%" title="${TASK_SHORT[task]}: ${fmtRate(t?.success_rate)}"></div>`;
+        }).join("");
+        row.innerHTML = `
+          <div>${c.label}${flags ? `<span class="flag">${flags}</span>` : ""}</div>
+          <div class="bar-track">${segs}</div>
+          <div>${fmtRate(c.avg_success_rate)}</div>`;
+        chart.appendChild(row);
+      }
+    }
+
+    function populateCkptSelect() {
+      const sel = $("ckptSelect");
+      sel.innerHTML = state.checkpoints.map(c => {
+        const flags = (c.flags || []).length ? ` [${c.flags.join(",")}]` : "";
+        return `<option value="${c.label}">${c.label}${flags}</option>`;
+      }).join("");
+    }
+
+    function populateTaskSelect(ckptMeta) {
+      const sel = $("taskSelect");
+      const tasks = TASK_ORDER.filter(t => ckptMeta?.tasks?.[t]);
+      if (!tasks.length) {
+        sel.innerHTML = '<option value="">(no tasks)</option>';
+        state.selectedTask = "";
+        return;
+      }
+      if (!tasks.includes(state.selectedTask)) state.selectedTask = tasks[0];
+      sel.innerHTML = tasks.map(t => `<option value="${t}">${state.taskLabels[t] || TASK_SHORT[t] || t}</option>`).join("");
+      sel.value = state.selectedTask;
+    }
+
+    async function loadEpisodes() {
+      if (!state.selectedCkpt || !state.selectedTask) {
+        state.episodes = [];
+        renderEpisodes();
+        return;
+      }
+      const data = await fetchJSON(
+        `/api/episodes?policy=${state.policy}&ckpt=${encodeURIComponent(state.selectedCkpt)}&task=${encodeURIComponent(state.selectedTask)}`
+      );
+      state.episodes = data.episodes || [];
+      if (!state.episodes.find(e => e.seed === state.selectedEpisode?.seed)) {
+        state.selectedEpisode = state.episodes[0] || null;
+      }
+      populateEpisodeSelect();
+      renderEpisodes();
+      renderDetailStats(data.meta);
+      playSelected();
+    }
+
+    function populateEpisodeSelect() {
+      const sel = $("episodeSelect");
+      sel.innerHTML = state.episodes.map(e =>
+        `<option value="${e.seed}">seed ${e.seed} (${e.outcome})</option>`
+      ).join("");
+      if (state.selectedEpisode) sel.value = String(state.selectedEpisode.seed);
+    }
+
+    function renderDetailStats(meta) {
+      const el = $("detailStats");
+      if (!meta) { el.innerHTML = ""; return; }
+      el.innerHTML = `
+        <div class="stat"><div class="val">${fmtRate(meta.success_rate)}</div><div class="lbl">成功率</div></div>
+        <div class="stat"><div class="val">${meta.success_count}/${meta.episodes}</div><div class="lbl">成功 / 总数</div></div>
+        <div class="stat"><div class="val">${state.selectedCkpt}</div><div class="lbl">Checkpoint</div></div>
+        <div class="stat"><div class="val">${state.policy}</div><div class="lbl">Policy</div></div>`;
+    }
+
+    function renderEpisodes() {
+      const grid = $("episodeGrid");
+      grid.innerHTML = "";
+      for (const ep of state.episodes) {
+        const card = document.createElement("div");
+        card.className = "ep-card" + (state.selectedEpisode?.seed === ep.seed ? " active" : "");
+        card.innerHTML = `
+          <div class="seed">seed ${ep.seed}</div>
+          <div class="outcome ${ep.outcome}">${ep.outcome.toUpperCase()}</div>`;
+        card.onclick = () => {
+          state.selectedEpisode = ep;
+          $("episodeSelect").value = String(ep.seed);
+          renderEpisodes();
+          playSelected();
+        };
+        grid.appendChild(card);
+      }
+    }
+
+    function playSelected() {
+      const video = $("player");
+      const meta = $("playerMeta");
+      if (!state.selectedEpisode) {
+        video.removeAttribute("src");
+        video.load();
+        meta.textContent = "选择 episode 播放 rollout 视频";
+        return;
+      }
+      const ep = state.selectedEpisode;
+      video.src = ep.url;
+      video.load();
+      const taskLabel = state.taskLabels[state.selectedTask] || state.selectedTask;
+      meta.textContent = `${state.policy} / ${state.selectedCkpt} / ${taskLabel} / seed ${ep.seed} / ${ep.outcome}`;
+    }
+
+    async function onCkptChange() {
+      state.selectedCkpt = $("ckptSelect").value;
+      const ckpt = state.checkpoints.find(c => c.label === state.selectedCkpt);
+      populateTaskSelect(ckpt);
+      state.selectedTask = $("taskSelect").value;
+      await loadEpisodes();
+    }
+
+    $("policySeg").addEventListener("click", async (e) => {
+      const btn = e.target.closest("button[data-policy]");
+      if (!btn) return;
+      document.querySelectorAll("#policySeg button").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.policy = btn.dataset.policy;
+      state.selectedCkpt = "";
+      state.selectedTask = "";
+      try { await loadCheckpoints(); } catch (err) { showError(String(err)); }
+    });
+
+    $("ckptSelect").addEventListener("change", () => onCkptChange().catch(err => showError(String(err))));
+    $("taskSelect").addEventListener("change", () => {
+      state.selectedTask = $("taskSelect").value;
+      loadEpisodes().catch(err => showError(String(err)));
+    });
+    $("episodeSelect").addEventListener("change", () => {
+      const seed = Number($("episodeSelect").value);
+      state.selectedEpisode = state.episodes.find(e => e.seed === seed) || null;
+      renderEpisodes();
+      playSelected();
+    });
+
+    loadCheckpoints().catch(err => showError(String(err)));
+  </script>
+</body>
+</html>

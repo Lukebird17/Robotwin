@@ -10,7 +10,7 @@ handover_block: 800
 handover_mic: 600
 lift_pot: 400
 move_can_pot: 400
-move_playingcard_away: 400
+move_playingcard_away: 600
 move_stapler_pad: 400
 hanging_mug: 900
 open_laptop: 700
@@ -31,7 +31,7 @@ place_burger_fries: 500
 place_mouse_pad: 400
 place_object_basket: 700
 place_object_scale: 400
-place_object_stand: 400
+place_object_stand: 600
 place_phone_stand: 400
 move_pillbottle_pad: 400
 place_shoe: 500
@@ -47,4 +47,4 @@ stack_blocks_two: 800
 stack_bowls_three: 1200
 stack_bowls_two: 900
 stamp_seal: 400
-turn_switch: 400
+turn_switch: 600

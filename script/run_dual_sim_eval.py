@@ -33,8 +33,15 @@ def _vulkan_preflight() -> None:
         ) from e
 
 
-def _pin_robotwin_sim_packages(rt_site: str) -> None:
-    """Import RoboTwin sapien/curobo once, then drop rt_site so HL torch is used."""
+
+
+def _pin_robotwin_sim_packages(rt_site: str, hl_site: str) -> None:
+    """Pin HL numpy before sapien import; then load sapien/curobo from RoboTwin venv."""
+    if hl_site not in sys.path:
+        sys.path.insert(0, hl_site)
+    import numpy as _hl_numpy  # noqa: F401
+    _hl_numpy_file = getattr(_hl_numpy, "__file__", "")
+
     sys.path.insert(0, rt_site)
     import sapien  # noqa: F401
     import sapien.core  # noqa: F401
@@ -45,6 +52,14 @@ def _pin_robotwin_sim_packages(rt_site: str) -> None:
         pass
     while rt_site in sys.path:
         sys.path.remove(rt_site)
+
+    import numpy as _np_check
+
+    if _hl_numpy_file and _hl_numpy_file not in getattr(_np_check, "__file__", ""):
+        raise SystemExit(
+            "[run_dual_sim_eval] numpy version mismatch after sapien import: "
+            f"expected HL numpy under {hl_site}, got {_np_check.__file__}"
+        )
 
 
 def main() -> None:
@@ -58,7 +73,7 @@ def main() -> None:
     if not os.path.isdir(hl_site):
         raise SystemExit(f"[run_dual_sim_eval] HL infer site-packages missing: {hl_site}")
 
-    _pin_robotwin_sim_packages(rt_site)
+    _pin_robotwin_sim_packages(rt_site, hl_site)
     _vulkan_preflight()
 
     # HL inference stack (torch 2.11+, diffsynth, xfuser).

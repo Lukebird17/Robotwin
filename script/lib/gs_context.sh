@@ -46,6 +46,15 @@ robotwin_gs_interactive() {
     --pty bash
 }
 
+# Count visible CUDA devices (0 if nvidia-smi unavailable).
+robotwin_visible_gpu_count() {
+  if ! command -v nvidia-smi >/dev/null 2>&1; then
+    echo 0
+    return
+  fi
+  nvidia-smi -L 2>/dev/null | wc -l | tr -d ' '
+}
+
 # Return 0 when a fresh gs-srun launch is needed.
 robotwin_need_gs_srun() {
   if [[ -n "${ROBOTWIN_SKIP_GS_SRUN:-}" ]]; then
@@ -55,6 +64,21 @@ robotwin_need_gs_srun() {
     if nvidia-smi -L >/dev/null 2>&1; then
       return 1
     fi
+  fi
+  return 0
+}
+
+# Refuse multi-GPU parallel eval when the current job exposes too few GPUs.
+robotwin_require_gpu_count() {
+  local need="$1"
+  local have
+  have="$(robotwin_visible_gpu_count)"
+  if [[ "${have}" -lt "${need}" ]]; then
+    echo "[fatal] need ${need} visible GPU(s), but only ${have} in this session." >&2
+    echo "  不要在 1 卡 gs-srun / interactive 容器里直接跑 8 卡并行脚本。" >&2
+    echo "  请先 exit 当前 GPU 会话，在 login 节点执行：" >&2
+    echo "    cd ${ROBOTWIN_REPO_ROOT} && bash script/eval_dual_3tasks_8gpu_gs.sh" >&2
+    return 1
   fi
   return 0
 }

@@ -8,6 +8,7 @@ if __name__ == "__main__":
     os.chdir(ROOT_DIR)
 
 import os
+import sys
 import hydra
 import torch
 from omegaconf import OmegaConf
@@ -27,6 +28,20 @@ from diffusion_policy.model.diffusion.ema_model import EMAModel
 from diffusion_policy.model.common.lr_scheduler import get_scheduler
 
 OmegaConf.register_new_resolver("eval", eval, replace=True)
+
+
+def _load_dual_grad_milestone_helpers():
+    """Import RoboTwin/script/dp_dual_step_mapping.py from policy/DP cwd."""
+    repo_script = pathlib.Path(__file__).resolve().parents[4] / "script"
+    repo_script_str = str(repo_script)
+    if repo_script_str not in sys.path:
+        sys.path.insert(0, repo_script_str)
+    from dp_dual_step_mapping import (  # noqa: WPS433
+        is_grad_milestone_save_enabled,
+        parse_milestone_grad_steps,
+    )
+
+    return parse_milestone_grad_steps, is_grad_milestone_save_enabled
 
 
 class RobotWorkspace(BaseWorkspace):
@@ -54,6 +69,66 @@ class RobotWorkspace(BaseWorkspace):
         # configure training state
         self.global_step = 0
         self.epoch = 0
+        self._grad_milestones: list[int] = []
+        self._grad_milestones_saved: set[int] = set()
+        self._grad_milestone_save = False
+
+    def _init_grad_milestone_saving(self) -> None:
+        try:
+            parse_steps, save_enabled = _load_dual_grad_milestone_helpers()
+            self._grad_milestones = parse_steps()
+            self._grad_milestone_save = save_enabled()
+        except Exception as exc:
+            print(f"[dp] grad-milestone ckpt disabled ({exc})")
+            self._grad_milestones = []
+            self._grad_milestone_save = False
+            self._grad_milestones_saved = set()
+            return
+        if self._grad_milestone_save and self._grad_milestones:
+            print(
+                f"[dp] grad-milestone save ON: will write step{{N}}.ckpt at "
+                f"global_step >= {self._grad_milestones}"
+            )
+        self._sync_grad_milestones_saved_from_step()
+
+    def _sync_grad_milestones_saved_from_step(self) -> None:
+        """Skip re-saving milestones already reached (important on resume)."""
+        gs = int(self.global_step)
+        for milestone in self._grad_milestones:
+            if gs >= milestone:
+                self._grad_milestones_saved.add(milestone)
+
+    def _resolve_resume_checkpoint_path(self) -> pathlib.Path | None:
+        explicit = (os.environ.get("DP_RESUME_CKPT") or "").strip()
+        if explicit:
+            path = pathlib.Path(explicit)
+            if path.is_file():
+                return path
+            print(f"[dp] DP_RESUME_CKPT not found: {path}")
+        latest = self.get_checkpoint_path()
+        if latest.is_file():
+            return latest
+        return None
+
+    def _maybe_save_grad_milestone_ckpts(self, ckpt_stem: str, seed: int) -> None:
+        if not self._grad_milestone_save or not self._grad_milestones:
+            return
+        gs = int(self.global_step)
+        for milestone in self._grad_milestones:
+            if milestone in self._grad_milestones_saved:
+                continue
+            if gs < milestone:
+                continue
+            path = f"checkpoints/{ckpt_stem}-{seed}/step{milestone}.ckpt"
+            self.save_checkpoint(path, use_thread=False)
+            latest_path = f"checkpoints/{ckpt_stem}-{seed}/latest.ckpt"
+            self.save_checkpoint(latest_path, use_thread=False)
+            self._grad_milestones_saved.add(milestone)
+            print(f"[dp] saved grad-milestone checkpoint global_step={gs} -> {path}")
+
+    def _reached_max_train_steps(self, cfg) -> bool:
+        max_steps = cfg.training.max_train_steps
+        return max_steps is not None and int(self.global_step) >= int(max_steps)
 
     def run(self):
         cfg = copy.deepcopy(self.cfg)
@@ -62,10 +137,10 @@ class RobotWorkspace(BaseWorkspace):
 
         # resume training
         if cfg.training.resume:
-            lastest_ckpt_path = self.get_checkpoint_path()
-            if lastest_ckpt_path.is_file():
-                print(f"Resuming from checkpoint {lastest_ckpt_path}")
-                self.load_checkpoint(path=lastest_ckpt_path)
+            resume_ckpt_path = self._resolve_resume_checkpoint_path()
+            if resume_ckpt_path is not None:
+                print(f"Resuming from checkpoint {resume_ckpt_path}")
+                self.load_checkpoint(path=resume_ckpt_path)
 
         # configure dataset
         dataset: BaseImageDataset
@@ -107,17 +182,22 @@ class RobotWorkspace(BaseWorkspace):
         # assert isinstance(env_runner, BaseImageRunner)
         env_runner = None
 
-        # configure logging
-        # wandb_run = wandb.init(
-        #     dir=str(self.output_dir),
-        #     config=OmegaConf.to_container(cfg, resolve=True),
-        #     **cfg.logging
-        # )
-        # wandb.config.update(
-        #     {
-        #         "output_dir": self.output_dir,
-        #     }
-        # )
+        # configure logging (wandb, same account as dual via env WANDB_API_KEY/WANDB_ENTITY)
+        self._wandb_run = None
+        _wandb_mode = str(getattr(cfg.logging, "mode", "disabled")).lower()
+        if _wandb_mode not in ("disabled", "dryrun", "off", "none"):
+            try:
+                import wandb
+                self._wandb_run = wandb.init(
+                    dir=str(self.output_dir),
+                    config=OmegaConf.to_container(cfg, resolve=True),
+                    **cfg.logging,
+                )
+                wandb.config.update({"output_dir": self.output_dir}, allow_val_change=True)
+                print(f"[dp] wandb ON project={cfg.logging.project} mode={_wandb_mode}")
+            except Exception as exc:
+                print(f"[dp] wandb disabled ({exc}); JsonLogger only")
+                self._wandb_run = None
 
         # configure checkpoint
         topk_manager = TopKCheckpointManager(save_dir=os.path.join(self.output_dir, "checkpoints"),
@@ -132,6 +212,8 @@ class RobotWorkspace(BaseWorkspace):
 
         # save batch for sampling
         train_sampling_batch = None
+        self._init_grad_milestone_saving()
+        ckpt_stem = pathlib.Path(cfg.task.dataset.zarr_path).stem
 
         if cfg.training.debug:
             cfg.training.num_epochs = 2
@@ -147,6 +229,9 @@ class RobotWorkspace(BaseWorkspace):
 
         with JsonLogger(log_path) as json_logger:
             for local_epoch_idx in range(cfg.training.num_epochs):
+                if self._reached_max_train_steps(cfg):
+                    print(f"[dp] reached max_train_steps={cfg.training.max_train_steps} at global_step={self.global_step}")
+                    break
                 step_log = dict()
                 # ========= train for this epoch ==========
                 if cfg.training.freeze_encoder:
@@ -161,6 +246,8 @@ class RobotWorkspace(BaseWorkspace):
                         mininterval=cfg.training.tqdm_interval_sec,
                 ) as tepoch:
                     for batch_idx, batch in enumerate(tepoch):
+                        if self._reached_max_train_steps(cfg):
+                            break
                         batch = dataset.postprocess(batch, device)
                         if train_sampling_batch is None:
                             train_sampling_batch = batch
@@ -194,11 +281,17 @@ class RobotWorkspace(BaseWorkspace):
                         if not is_last_batch:
                             # log of last step is combined with validation and rollout
                             json_logger.log(step_log)
+                            if self._wandb_run is not None:
+                                self._wandb_run.log(step_log, step=int(self.global_step))
                             self.global_step += 1
+                            self._maybe_save_grad_milestone_ckpts(ckpt_stem, seed)
 
                         if (cfg.training.max_train_steps
                                 is not None) and batch_idx >= (cfg.training.max_train_steps - 1):
                             break
+
+                    if self._reached_max_train_steps(cfg):
+                        break
 
                 # at the end of each epoch
                 # replace train_loss with epoch average
@@ -260,9 +353,7 @@ class RobotWorkspace(BaseWorkspace):
 
                 # checkpoint
                 if ((self.epoch + 1) % cfg.training.checkpoint_every) == 0:
-                    # checkpointing
-                    save_name = pathlib.Path(self.cfg.task.dataset.zarr_path).stem
-                    self.save_checkpoint(f"checkpoints/{save_name}-{seed}/{self.epoch + 1}.ckpt")  # TODO
+                    self.save_checkpoint(f"checkpoints/{ckpt_stem}-{seed}/{self.epoch + 1}.ckpt")
 
                 # ========= eval end for this epoch ==========
                 policy.train()
@@ -270,8 +361,14 @@ class RobotWorkspace(BaseWorkspace):
                 # end of epoch
                 # log of last step is combined with validation and rollout
                 json_logger.log(step_log)
+                if self._wandb_run is not None:
+                    self._wandb_run.log(step_log, step=int(self.global_step))
                 self.global_step += 1
+                self._maybe_save_grad_milestone_ckpts(ckpt_stem, seed)
                 self.epoch += 1
+                if self._reached_max_train_steps(cfg):
+                    print(f"[dp] training complete at global_step={self.global_step}")
+                    break
 
 
 class BatchSampler:

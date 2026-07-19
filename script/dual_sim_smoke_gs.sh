@@ -28,7 +28,7 @@ _run_smoke() {
   robotwin_sim_eval_env
   export TEST_NUM="${TEST_NUM}"
   bash script/setup_dual_sim_deps.sh
-  bash policy/TesserAct_Dual/eval.sh "${TASK}" demo_clean dual_base_step30000 0 0
+  bash policy/TesserAct_Dual/eval.sh "${TASK}" demo_clean dual_base_step32000 0 0
 }
 
 echo "[dual_sim_smoke_gs] task=${TASK} TEST_NUM=${TEST_NUM}"
@@ -45,7 +45,7 @@ export MVVA_INFER_OFFLOAD='${MVVA_INFER_OFFLOAD:-0}'
 export ROBOTWIN_SKIP_RENDER_TEST='${ROBOTWIN_SKIP_RENDER_TEST:-1}'
 export ROBOTWIN_LOAD_MODEL_FIRST='${ROBOTWIN_LOAD_MODEL_FIRST:-0}'
 bash script/setup_dual_sim_deps.sh
-bash policy/TesserAct_Dual/eval.sh '${TASK}' demo_clean dual_base_step30000 0 0
+bash policy/TesserAct_Dual/eval.sh '${TASK}' demo_clean dual_base_step32000 0 0
 " 2>&1 | tee "${LOG}"
 else
   echo "[dual_sim_smoke_gs] already in GPU job — skip gs-srun (hostname=$(hostname))"

@@ -12,11 +12,20 @@ source "${REPO_ROOT}/script/lib/gs_context.sh"
 TEST_NUM_PER_TASK="${TEST_NUM_PER_TASK:-10}"
 NUM_GPUS="${NUM_GPUS:-8}"
 TASKS="${TASKS:-move_playingcard_away place_object_stand turn_switch}"
-EVAL_BATCH_TAG="${EVAL_BATCH_TAG:-batch_$(date +%Y%m%d_%H%M%S)}"
-LOG_DIR="${LOG_DIR:-${REPO_ROOT}/eval_result/${EVAL_BATCH_TAG}}"
+POLICY_NAME="${POLICY_NAME:-TesserAct_Dual}"
 TASK_CONFIG="${TASK_CONFIG:-demo_clean}"
-CKPT_SETTING="${CKPT_SETTING:-dual_base_step30000}"
+CKPT_SETTING="${CKPT_SETTING:-dual_base_step32000}"
+CKPT_PATH="${CKPT_PATH:-}"
 
+if [[ -z "${EVAL_CKPT_LABEL:-}" ]]; then
+  if [[ -n "${CKPT_PATH}" ]]; then
+    EVAL_CKPT_LABEL="$(basename "${CKPT_PATH}" .ckpt)"
+  else
+    EVAL_CKPT_LABEL="${CKPT_SETTING}"
+  fi
+fi
+
+LOG_DIR="${LOG_DIR:-${REPO_ROOT}/eval_result/${POLICY_NAME}/${EVAL_CKPT_LABEL}}"
 mkdir -p "${LOG_DIR}"
 
 # 每个 task 占用的 GPU 数（共 8 张：3+3+2）
@@ -36,8 +45,9 @@ print(" ".join(str(base + (1 if i < rem else 0)) for i in range(parts)))
 PY
 }
 
-echo "[8gpu-launch] batch=${EVAL_BATCH_TAG} TEST_NUM_PER_TASK=${TEST_NUM_PER_TASK} NUM_GPUS=${NUM_GPUS}"
-echo "[8gpu-launch] logs -> ${LOG_DIR}"
+echo "[8gpu-launch] policy=${POLICY_NAME} ckpt=${EVAL_CKPT_LABEL} TEST_NUM_PER_TASK=${TEST_NUM_PER_TASK}"
+echo "[8gpu-launch] results -> ${LOG_DIR}"
+robotwin_require_gpu_count "${NUM_GPUS}"
 nvidia-smi -L || true
 
 robotwin_sim_eval_env
@@ -46,6 +56,7 @@ bash script/setup_dual_sim_deps.sh
 gpu_base=0
 declare -a PIDS=()
 declare -a WORKER_TAGS=()
+RUN_STAMP="$(date +%Y%m%d_%H%M%S)"
 
 for t_idx in "${!TASK_LIST[@]}"; do
   task="${TASK_LIST[$t_idx]}"
@@ -56,7 +67,7 @@ for t_idx in "${!TASK_LIST[@]}"; do
     cnt="${counts[$i]}"
     [[ "${cnt}" -gt 0 ]] || continue
     gpu=$((gpu_base + i))
-    tag="${EVAL_BATCH_TAG}_g${gpu}_${task}_s${st_seed}_n${cnt}"
+    tag="${RUN_STAMP}_g${gpu}_${task}_s${st_seed}_n${cnt}"
     WORKER_TAGS+=("${tag}")
     echo "[8gpu-launch] GPU${gpu} task=${task} st_seed=${st_seed} n=${cnt} tag=${tag}"
     (
@@ -65,6 +76,9 @@ for t_idx in "${!TASK_LIST[@]}"; do
       export TEST_NUM="${cnt}"
       export ST_SEED_START="${st_seed}"
       export EVAL_RUN_TAG="${tag}"
+      export EVAL_CKPT_LABEL="${EVAL_CKPT_LABEL}"
+      export POLICY_NAME="${POLICY_NAME}"
+      export CKPT_PATH="${CKPT_PATH}"
       export MVVA_INFER_OFFLOAD="${MVVA_INFER_OFFLOAD:-0}"
       export ROBOTWIN_SKIP_GS_SRUN=1
       bash policy/TesserAct_Dual/eval.sh "${task}" "${TASK_CONFIG}" "${CKPT_SETTING}" 0 "${gpu}"
@@ -88,9 +102,11 @@ for idx in "${!PIDS[@]}"; do
 done
 
 python3 script/summarize_dual_sim_eval.py \
-  --batch-tag "${EVAL_BATCH_TAG}" \
+  --policy "${POLICY_NAME}" \
+  --ckpt-label "${EVAL_CKPT_LABEL}" \
   --tasks ${TASKS} \
   --episodes-per-task "${TEST_NUM_PER_TASK}" \
+  --ckpt-setting "${CKPT_SETTING}" \
   --output "${LOG_DIR}/summary.json" \
   --markdown "${LOG_DIR}/summary.md"
 

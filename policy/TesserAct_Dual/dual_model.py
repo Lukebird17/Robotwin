@@ -14,9 +14,15 @@ from PIL import Image
 from torchvision.transforms import v2
 
 # LHL repo (train + inference code + Wan ckpt)
-_LHL_REPO = os.environ.get(
-    "LHL_REPO", os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../LHL-ActionImages-Dex"))
-)
+def _default_lhl_repo() -> str:
+    rt_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+    candidate = os.path.join(os.path.dirname(rt_root), "LHL-ActionImages-Dex")
+    if os.path.isdir(candidate):
+        return os.path.abspath(candidate)
+    return "/mnt/data/hongxin/haoyu/LHL-ActionImages-Dex"
+
+
+_LHL_REPO = os.environ.get("LHL_REPO", _default_lhl_repo())
 if _LHL_REPO not in sys.path:
     sys.path.insert(0, _LHL_REPO)
 
@@ -54,15 +60,15 @@ def raw16_to_sim_ee(action16: np.ndarray) -> np.ndarray:
 
 class DualSimPolicy:
     def __init__(self, usr_args: dict):
-        self.height = int(usr_args.get("height", 128))
-        self.width = int(usr_args.get("width", 128))
+        self.height = int(usr_args.get("height", 384))
+        self.width = int(usr_args.get("width", 384))
         self.num_frames = int(usr_args.get("num_frames", 48))
         self.num_inference_steps = int(usr_args.get("num_inference_steps", 30))
         self.cfg_scale = float(usr_args.get("cfg_scale", 1.0))
         self.exec_horizon = int(usr_args.get("exec_horizon", 24))
         self.seed = int(usr_args.get("seed", 42))
         self.camera_views: List[str] = list(
-            usr_args.get("packed_views", ["front_camera", "head_camera"])
+            usr_args.get("packed_views", ["head_camera", "left_camera", "right_camera"])
         )
         self.ckpt_path = os.path.abspath(os.path.expanduser(usr_args["ckpt_path"]))
         self.model_id = usr_args.get("model_id", "Wan-AI/Wan2.2-TI2V-5B")
@@ -133,9 +139,9 @@ class DualSimPolicy:
                 redirect_common_files=False,
                 action_dim=16,
                 action_patch_size_t=1,
-                action_inner_dim=768,
-                action_num_heads=6,
-                action_ffn_dim=2048,
+                action_inner_dim=int(os.environ.get("MVVA_ACTION_INNER_DIM", "1024")),
+                action_num_heads=int(os.environ.get("MVVA_ACTION_NUM_HEADS", "8")),
+                action_ffn_dim=int(os.environ.get("MVVA_ACTION_FFN_DIM", "4096")),
             )
             ckpt_file = resolve_ckpt_file_path(self.ckpt_path)
             sd = torch.load(ckpt_file, map_location="cpu")
@@ -179,13 +185,23 @@ class DualSimPolicy:
     def update_obs(self, observation: dict) -> None:
         self._obs_hist.append(observation)
 
-    def _pad_history(self) -> List[dict]:
+    def _window_for_infer(self) -> List[dict]:
+        """Build ``num_frames`` obs window for i2va.
+
+        Index 0 = **current** obs (pinned by i2va).  Following slots are recent
+        history in reverse time order (t-1, t-2, …).  Short episodes pad the
+        tail by repeating the oldest available frame — never episode-start
+        padding at the front (that caused step-``exec_horizon`` replan resets).
+        """
         hist = list(self._obs_hist)
         if not hist:
             raise RuntimeError("obs history empty")
-        while len(hist) < self.num_frames:
-            hist.insert(0, hist[0])
-        return hist[-self.num_frames :]
+        n = self.num_frames
+        recent = hist[-n:]
+        window = list(reversed(recent))
+        while len(window) < n:
+            window.append(window[-1])
+        return window[:n]
 
     def _build_batch(self, hist: List[dict]) -> dict:
         stacked_video, stacked_extr, stacked_intr = [], [], []
@@ -232,7 +248,7 @@ class DualSimPolicy:
     def _infer_chunk(self) -> None:
         if not self.instruction:
             raise RuntimeError("instruction not set")
-        hist = self._pad_history()
+        hist = self._window_for_infer()
         batch = self._build_batch(hist)
         dev = torch.device("cuda")
         video, raw_action, extr, intr, a7, a7_left = prepare_dual_inference_batch(
@@ -276,9 +292,10 @@ class DualSimPolicy:
         pa = pred_action.float().cpu().numpy()
         if pa.ndim == 3:
             pa = pa[0]
-        # i2va: frame0 为条件；执行后续帧
+        # i2va: index 0 = current (pinned); execute predicted actions for steps 1..
         start = 1
-        end = min(start + self.exec_horizon, pa.shape[0])
+        max_exec = max(1, min(self.exec_horizon, pa.shape[0] - start))
+        end = start + max_exec
         for t in range(start, end):
             a16 = pa[t]
             if not np.isfinite(a16).all():
